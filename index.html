@@ -12,7 +12,7 @@
   <meta name="description" content="Remap tour riders, prices, payments and expenses. Works without signal.">
   <meta name="theme-color" content="#D65320">
   <!-- The published version (scripts/stamp-web.mjs). -->
-  <meta name="build" content="20261203-231348">
+  <meta name="build" content="20261203-232753">
 
   <!-- Installed as an app: Chrome "Install app", Safari "Add to Home Screen". -->
   <meta name="mobile-web-app-capable" content="yes">
@@ -159,14 +159,23 @@
           }, 2000);
         }, 2000);
       }
-      document.addEventListener('visibilitychange', checkDrawn);
-      window.addEventListener('pageshow', checkDrawn);
-      window.addEventListener('focus', checkDrawn);
-      // Saved on this phone but not started half a minute on: start again.
+      // Not on iPhones and iPads: their Safari (iOS 16 and older) draws the app
+      // straight to the screen, where a drawing cannot be read back, so the
+      // check would see "nothing" and reload a working app. The black screen
+      // was seen on Android.
+      var apple = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      if (!apple) {
+        document.addEventListener('visibilitychange', checkDrawn);
+        window.addEventListener('pageshow', checkDrawn);
+        window.addEventListener('focus', checkDrawn);
+      }
+      // Saved on this phone but not started 45 seconds on (an older phone
+      // can take a while): start again.
       setTimeout(function () {
         if (!started && navigator.serviceWorker && navigator.serviceWorker.controller &&
             document.visibilityState === 'visible') reloadOnce();
-      }, 30000);
+      }, 45000);
 
       function offline(sw) {
         var controlled = !!sw.controller;
