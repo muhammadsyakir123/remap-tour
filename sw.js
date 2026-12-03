@@ -7,10 +7,12 @@
 // switches to it at once when the app has just opened and nobody has touched
 // it yet, and otherwise offers an Update button.
 //
-// Google fonts are saved on first use. The sync link is never cached.
+// Google fonts are saved on first use (and the ones the page loaded before
+// this worker looked after it, when the page reports them). The sync link is
+// never cached.
 
-const VERSION = '20261203-232753'; // set by scripts/stamp-web.mjs when publishing
-const FILES = {"assets/AssetManifest.bin":"1f0c82ee94aa2bfa","assets/AssetManifest.bin.json":"177360de6d8ccd59","assets/FontManifest.json":"cd7e03645bc44b2d","assets/NOTICES":"62c7e52d393472a4","assets/assets/p44-logo.png":"fe91cb017fc4c36a","assets/fonts/MaterialIcons-Regular.otf":"647ef5ed6325d37a","assets/packages/cupertino_icons/assets/CupertinoIcons.ttf":"3d90c370aa4cf00d","assets/shaders/ink_sparkle.frag":"2dca5ab93d4ec29e","assets/shaders/stretch_effect.frag":"ab412f07a5b9b50b","canvaskit/canvaskit.js":"7361b744487f9826","canvaskit/canvaskit.wasm":"6bdfaa51c76845c0","canvaskit/chromium/canvaskit.js":"d2aceb0e24ead163","canvaskit/chromium/canvaskit.wasm":"c2fc286476354092","contacts-helper.html":"fbc3f663db73009f","favicon-p44.png":"f5c8227f33ca66a0","flutter.js":"a483fd28f51ed2fa","flutter_bootstrap.js":"1a94133e51443716","icons/p44-192.png":"e2295514d56a445f","icons/p44-512.png":"4f317699df867f82","icons/p44-apple-touch-icon.png":"dbf717f96c50697e","icons/p44-maskable-192.png":"194020ea040cbf3a","icons/p44-maskable-512.png":"2d54bc1504b54378","icons/p44-splash.jpg":"f6277e4a02ee64b5","index.html":"3f79cd2e863b8fda","main.dart.js":"bbfb240362b9223e","manifest.json":"01af7c09ec9085fd","remap-contacts.apk":"6049bcb247fe3f3a","remap-contacts.apk.idsig":"a3787ca5c7669ce4"};
+const VERSION = '20261204-002056'; // set by scripts/stamp-web.mjs when publishing
+const FILES = {"assets/AssetManifest.bin":"1f0c82ee94aa2bfa","assets/AssetManifest.bin.json":"177360de6d8ccd59","assets/FontManifest.json":"cd7e03645bc44b2d","assets/NOTICES":"62c7e52d393472a4","assets/assets/p44-logo.png":"fe91cb017fc4c36a","assets/fonts/MaterialIcons-Regular.otf":"4963ae3373a93f92","assets/packages/cupertino_icons/assets/CupertinoIcons.ttf":"3d90c370aa4cf00d","assets/shaders/ink_sparkle.frag":"2dca5ab93d4ec29e","assets/shaders/stretch_effect.frag":"ab412f07a5b9b50b","canvaskit/canvaskit.js":"7361b744487f9826","canvaskit/canvaskit.wasm":"6bdfaa51c76845c0","canvaskit/chromium/canvaskit.js":"d2aceb0e24ead163","canvaskit/chromium/canvaskit.wasm":"c2fc286476354092","contacts-helper.html":"fbc3f663db73009f","favicon-p44.png":"f5c8227f33ca66a0","flutter.js":"a483fd28f51ed2fa","flutter_bootstrap.js":"1a94133e51443716","icons/p44-192.png":"e2295514d56a445f","icons/p44-512.png":"4f317699df867f82","icons/p44-apple-touch-icon.png":"dbf717f96c50697e","icons/p44-maskable-192.png":"194020ea040cbf3a","icons/p44-maskable-512.png":"2d54bc1504b54378","icons/p44-splash.jpg":"f6277e4a02ee64b5","index.html":"50677e4f0cfe50a6","main.dart.js":"e5d6dbcea199ae99","manifest.json":"01af7c09ec9085fd","remap-contacts.apk":"6049bcb247fe3f3a","remap-contacts.apk.idsig":"a3787ca5c7669ce4"};
 const PUBLISHED = !VERSION.startsWith('__');
 
 // Saved on first install. The drawing engine this phone uses (there are two)
@@ -27,10 +29,12 @@ const CORE = [
   'assets/FontManifest.json',
   'assets/fonts/MaterialIcons-Regular.otf',
   'assets/assets/p44-logo.png',
+  'contacts-helper.html', // opened by the contact button, maybe with no signal
 ];
 const PREFIX = 'remap-tour-';
-const CACHE = PREFIX + VERSION;
+const CACHE = PREFIX + VERSION; // versions are dates: they sort as text
 const LIST = '__files__'; // kept with each version's files
+const FONTS = /^https:\/\/fonts\.(gstatic|googleapis)\.com\//;
 
 const urlOf = (path) => new URL(path, self.registration.scope).href;
 
@@ -80,7 +84,7 @@ async function install() {
       if (path && path in FILES) {
         wanted.add(path);
         saved.set(path, [...(saved.get(path) || []), { old, request }]);
-      } else if (!path && /^https:\/\/fonts\.(gstatic|googleapis)\.com\//.test(request.url)) {
+      } else if (!path && FONTS.test(request.url)) {
         const font = await old.match(request);
         if (font) await cache.put(request, font);
       }
@@ -115,8 +119,9 @@ self.addEventListener('install', (event) => {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
+    // Older versions only: a newer one may be saving its files right now.
     for (const name of await caches.keys()) {
-      if (name.startsWith(PREFIX) && name !== CACHE) await caches.delete(name);
+      if (name.startsWith(PREFIX) && name.slice(PREFIX.length) < VERSION) await caches.delete(name);
     }
     await self.clients.claim();
   })());
@@ -129,16 +134,30 @@ self.addEventListener('message', (event) => {
 });
 
 // Saves what the page loaded and is not saved yet (from the browser's own
-// cache, so usually no download).
+// cache, so usually no download): this phone's drawing engine, and the Google
+// fonts it loaded before this worker looked after the page.
+const keeping = new Set(); // being saved now (the page may report twice)
 async function keep(urls) {
   const cache = await caches.open(CACHE);
   await Promise.all(urls.map(async (href) => {
     const path = pathOf(href);
-    if (!path || !(path in FILES) || await cache.match(urlOf(path))) return;
+    const font = !path && FONTS.test(href);
+    if (!font && !(path && path in FILES)) return;
+    const key = font ? href : urlOf(path);
+    if (keeping.has(key)) return;
+    keeping.add(key);
     try {
-      await cache.put(urlOf(path), await download(path));
+      if (await cache.match(key)) return;
+      if (font) {
+        const response = await fetch(href);
+        if (response.ok) await cache.put(key, response);
+      } else {
+        await cache.put(key, await download(path));
+      }
     } catch (_) {
-      // Not this version's file: it is fetched again when needed.
+      // Not this version's file, or no signal: fetched again when needed.
+    } finally {
+      keeping.delete(key);
     }
   }));
 }
@@ -146,12 +165,11 @@ async function keep(urls) {
 self.addEventListener('fetch', (event) => {
   const request = event.request;
   if (request.method !== 'GET' || !PUBLISHED) return;
-  const url = new URL(request.url);
   const path = pathOf(request.url);
   if (path && path in FILES) {
     event.respondWith(saved(path, request, event));
-  } else if (/^fonts\.(gstatic|googleapis)\.com$/.test(url.hostname)) {
-    event.respondWith(fontFirst(request));
+  } else if (FONTS.test(request.url)) {
+    event.respondWith(fontFirst(request, event));
   }
 });
 
@@ -176,11 +194,13 @@ async function saved(path, request, event) {
   return response;
 }
 
-async function fontFirst(request) {
+async function fontFirst(request, event) {
   const cache = await caches.open(CACHE);
   const saved = await cache.match(request);
   if (saved) return saved;
   const response = await fetch(request);
-  if (response.ok || response.type === 'opaque') cache.put(request, response.clone());
+  if (response.ok || response.type === 'opaque') {
+    event.waitUntil(cache.put(request, response.clone()).catch(() => {}));
+  }
   return response;
 }

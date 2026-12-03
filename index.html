@@ -12,7 +12,7 @@
   <meta name="description" content="Remap tour riders, prices, payments and expenses. Works without signal.">
   <meta name="theme-color" content="#D65320">
   <!-- The published version (scripts/stamp-web.mjs). -->
-  <meta name="build" content="20261203-232753">
+  <meta name="build" content="20261204-002056">
 
   <!-- Installed as an app: Chrome "Install app", Safari "Add to Home Screen". -->
   <meta name="mobile-web-app-capable" content="yes">
@@ -104,6 +104,11 @@
       var hiddenAt = 0;
       window.addEventListener('pointerdown', function () { openedFresh = false; }, true);
       window.addEventListener('keydown', function () { openedFresh = false; }, true);
+      // Something half typed (Flutter types into a hidden input or textarea).
+      function typing() {
+        var el = document.activeElement;
+        return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA');
+      }
 
       // Hide the loading screen once Flutter has drawn the app, then set up
       // offline use (after, so it does not slow the first open).
@@ -159,43 +164,66 @@
           }, 2000);
         }, 2000);
       }
-      // Not on iPhones and iPads: their Safari (iOS 16 and older) draws the app
-      // straight to the screen, where a drawing cannot be read back, so the
+      // Only in Chrome, Edge, Samsung Internet and other Blink browsers (the
+      // same test as Flutter's loader), where Flutter draws into canvases that
+      // can be read back. Safari (iPhone, iPad and Mac) and Firefox get
+      // canvases drawn straight to the screen, which read back blank: the
       // check would see "nothing" and reload a working app. The black screen
       // was seen on Android.
-      var apple = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
-        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-      if (!apple) {
+      var blink = navigator.vendor === 'Google Inc.' || navigator.userAgent.indexOf('Edg/') >= 0;
+      if (blink) {
         document.addEventListener('visibilitychange', checkDrawn);
         window.addEventListener('pageshow', checkDrawn);
         window.addEventListener('focus', checkDrawn);
       }
       // Saved on this phone but not started 45 seconds on (an older phone
-      // can take a while): start again.
+      // can take a while, or this version is broken): switch to a newer
+      // version if one is saved and waiting (a reload alone never does),
+      // otherwise start again.
       setTimeout(function () {
-        if (!started && navigator.serviceWorker && navigator.serviceWorker.controller &&
-            document.visibilityState === 'visible') reloadOnce();
+        var sw = navigator.serviceWorker;
+        if (started || !sw || !sw.controller || document.visibilityState !== 'visible') return;
+        sw.getRegistration().then(function (registration) {
+          var waiting = registration && registration.waiting;
+          if (!waiting) return reloadOnce();
+          reloadOnSwitch(sw);
+          waiting.postMessage({ type: 'update' });
+        }, reloadOnce);
       }, 45000);
 
-      function offline(sw) {
+      // Reload when a newer version takes over. The first save on this phone
+      // changes nothing on screen: then only report again what this page
+      // loaded, now that the worker looks after it.
+      var switchWatched = false;
+      function reloadOnSwitch(sw) {
+        if (switchWatched) return;
+        switchWatched = true;
         var controlled = !!sw.controller;
         var switching = false;
         sw.addEventListener('controllerchange', function () {
-          // The first save on this phone changes nothing on screen.
-          if (!controlled) { controlled = true; return; }
+          if (!controlled) { controlled = true; keepLoaded(sw.controller); return; }
           if (!switching) { switching = true; location.reload(); }
         });
+      }
+
+      // Asks the worker to save what this phone loaded (its drawing engine,
+      // fonts).
+      function keepLoaded(worker) {
+        if (!worker) return;
+        var urls = performance.getEntriesByType('resource').map(function (e) { return e.name; });
+        worker.postMessage({ type: 'keep', urls: urls });
+      }
+
+      function offline(sw) {
+        reloadOnSwitch(sw);
         sw.register('sw.js').then(function (registration) {
-          // Save what this phone loaded (its drawing engine, fonts).
-          sw.ready.then(function (ready) {
-            var urls = performance.getEntriesByType('resource').map(function (e) { return e.name; });
-            if (ready.active) ready.active.postMessage({ type: 'keep', urls: urls });
-          });
+          sw.ready.then(function (ready) { keepLoaded(ready.active); });
           watch(registration);
           document.addEventListener('visibilitychange', function () {
             if (document.visibilityState === 'hidden') { hiddenAt = Date.now(); return; }
-            // Back after a while (between stops): like opening it again.
-            if (hiddenAt && Date.now() - hiddenAt > 10 * 60 * 1000) openedFresh = true;
+            // Back after a while (between stops): like opening it again,
+            // unless something is half typed (a reload would lose it).
+            if (hiddenAt && Date.now() - hiddenAt > 10 * 60 * 1000 && !typing()) openedFresh = true;
             registration.update().catch(function () {});
           });
         }).catch(function () {});
@@ -207,7 +235,7 @@
         function ready(worker) {
           if (!navigator.serviceWorker.controller) return;
           if (openedFresh) worker.postMessage({ type: 'update' });
-          else offer(worker);
+          else offer(registration, worker);
         }
         function follow(worker) {
           if (!worker) return;
@@ -222,14 +250,19 @@
         registration.addEventListener('updatefound', function () { follow(registration.installing); });
       }
 
-      function offer(worker) {
+      // An even newer version may replace the waiting one while the bar is
+      // up: the button switches to whichever is waiting when tapped.
+      var newest = null;
+      function offer(registration, worker) {
+        newest = worker;
         if (document.getElementById('update')) return;
         var bar = document.createElement('div');
         bar.id = 'update';
         bar.innerHTML = '<span>A new version of Remap Tour is ready.</span><button type="button">Update</button>';
         bar.querySelector('button').addEventListener('click', function () {
           bar.remove();
-          worker.postMessage({ type: 'update' });
+          var waiting = registration.waiting || newest;
+          if (waiting) waiting.postMessage({ type: 'update' });
         });
         document.body.appendChild(bar);
       }
