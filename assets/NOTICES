@@ -5565,6 +5565,8 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 flutter_lints
 path_provider_windows
 plugin_platform_interface
+pointer_interceptor_platform_interface
+pointer_interceptor_web
 url_launcher_platform_interface
 xdg_directories
 
@@ -25042,6 +25044,8 @@ path_provider_android
 path_provider_foundation
 path_provider_linux
 path_provider_platform_interface
+pointer_interceptor
+pointer_interceptor_ios
 url_launcher
 url_launcher_android
 url_launcher_ios
